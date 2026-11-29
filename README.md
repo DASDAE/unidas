@@ -181,6 +181,8 @@ Feel free to open a discussion if you need help.
 
 ## Compatibility notes
 
+Subclasses of a supported structure, such as a package's subclass of `dascore.Patch`, convert as that structure (except lightguide's `Blast`, which lightguide does not export at its top level). Converting from another library builds the structure itself, so `adapter` returns a plain `dascore.Patch` for a subclass input when its target is another library.
+
 DASPy sections and Lightguide blasts require `time` and `distance` coordinates, evenly sampled coordinates, and an absolute datetime time coordinate. Objects with relative, numeric, or uneven time/distance coordinates may still convert to other formats, but will raise a `ValueError` when converting to `daspy.Section` or `lightguide.Blast`.
 
 Xarray conversion through unidas' internal representation preserves the array name, data, dimension order, coordinates (including scalar and multidimensional auxiliary coordinates), attributes, and coordinate metadata such as units. On this internal round-trip, dimensions without coordinate labels remain unlabeled. DASCore may replace missing labels with placeholder coordinates. Other formats retain only the structures and metadata they support; unsupported coordinate layouts raise an error identifying the target and coordinate. For example, XDAS supports scalar coordinates but does not support multidimensional coordinates. Some DASCore versions cannot construct scalar or multidimensional coordinates. DASCore coordinate units become portable strings in xarray attributes.

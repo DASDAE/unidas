@@ -2,6 +2,7 @@
 Tests for core functionality of unidas.
 """
 
+import abc
 import datetime
 import inspect
 import platform
@@ -614,6 +615,99 @@ class TestConvert:
         # A lone string names one key.
         out = convert({"long": patch}, "daspy.Section", keys="long")
         assert isinstance(out["long"], daspy.Section)
+
+
+class SubPatch(dc.Patch):
+    """A subclass, as a package building on DASCore would make one."""
+
+
+class NotDAS:
+    """A class which is not a DAS structure."""
+
+
+@pytest.fixture(scope="session")
+def sub_patch(dascore_patch):
+    """A patch of a dascore.Patch subclass."""
+    patch = dascore_patch.transpose("distance", "time")
+    return SubPatch(
+        data=patch.data, coords=patch.coords, dims=patch.dims, attrs=patch.attrs
+    )
+
+
+class TestSubclass:
+    """Subclasses of a registered structure convert as that structure."""
+
+    def test_convert(self, sub_patch):
+        """A subclass converts as its registered base."""
+        assert isinstance(convert(sub_patch, "daspy.Section"), daspy.Section)
+
+    def test_convert_mapping_values(self, sub_patch):
+        """A subclass stored under keys is converted."""
+        out = convert({"a": sub_patch}, "daspy.Section", keys="a")
+        assert isinstance(out["a"], daspy.Section)
+
+    def test_adapter(self, sub_patch, daspy_section):
+        """The adapter converts a subclass input and a subclass output."""
+
+        @adapter("daspy.Section")
+        def section_function(sec):
+            """Dummy section function."""
+            assert isinstance(sec, daspy.Section)
+            return sec
+
+        @adapter("dascore.Patch")
+        def patch_function(patch):
+            """Dummy patch function which returns the subclass."""
+            return sub_patch
+
+        assert isinstance(section_function(sub_patch), dc.Patch)
+        assert isinstance(patch_function(daspy_section), daspy.Section)
+
+    def test_output_adapter(self, sub_patch, daspy_section):
+        """A returned subclass converts, and an instance target names its base."""
+
+        @output_adapter("dascore.Patch")
+        def read_patch(path):
+            """Pretend to read a file."""
+            return sub_patch
+
+        @output_adapter("daspy.Section")
+        def read_section(path):
+            """Pretend to read a file."""
+            return daspy_section
+
+        assert isinstance(read_patch("file.h5", to="daspy.Section"), daspy.Section)
+        assert isinstance(read_section("file.h5", to=sub_patch), dc.Patch)
+
+    def test_unrelated_class_raises(self):
+        """A class which subclasses no registered structure has no path."""
+        with pytest.raises(ValueError, match=r"No conversion path from \S+\.NotDAS"):
+            convert(NotDAS(), "daspy.Section")
+
+    def test_registered_class_matching(self, monkeypatch):
+        """The most derived registered class matches, and so does an ABC."""
+
+        class SubSubPatch(SubPatch):
+            """A subclass of a subclass."""
+
+        class PatchLike(abc.ABC):
+            """An ABC which other classes register with."""
+
+        @PatchLike.register
+        class Virtual:
+            """A virtual subclass of PatchLike."""
+
+        # The base comes first, so only the MRO order picks the subclass.
+        classes = {
+            "dascore.Patch": dc.Patch,
+            "test.Sub": SubPatch,
+            "test.Like": PatchLike,
+        }
+        monkeypatch.setattr(Converter, "_classes", classes)
+        for name in ("test.Sub", "test.Like"):
+            monkeypatch.setitem(Converter._registry, name, None)
+        assert unidas._registry_key(SubSubPatch) == "test.Sub"
+        assert unidas._registry_key(Virtual) == "test.Like"
 
 
 class TestAdapter:
