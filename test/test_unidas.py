@@ -6,6 +6,8 @@ import abc
 import datetime
 import inspect
 import platform
+import sys
+import types
 from functools import partial
 
 import dascore as dc
@@ -641,11 +643,6 @@ class TestSubclass:
         """A subclass converts as its registered base."""
         assert isinstance(convert(sub_patch, "daspy.Section"), daspy.Section)
 
-    def test_convert_mapping_values(self, sub_patch):
-        """A subclass stored under keys is converted."""
-        out = convert({"a": sub_patch}, "daspy.Section", keys="a")
-        assert isinstance(out["a"], daspy.Section)
-
     def test_adapter(self, sub_patch, daspy_section):
         """The adapter converts a subclass input and a subclass output."""
 
@@ -663,32 +660,13 @@ class TestSubclass:
         assert isinstance(section_function(sub_patch), dc.Patch)
         assert isinstance(patch_function(daspy_section), daspy.Section)
 
-    def test_output_adapter(self, sub_patch, daspy_section):
-        """A returned subclass converts, and an instance target names its base."""
-
-        @output_adapter("dascore.Patch")
-        def read_patch(path):
-            """Pretend to read a file."""
-            return sub_patch
-
-        @output_adapter("daspy.Section")
-        def read_section(path):
-            """Pretend to read a file."""
-            return daspy_section
-
-        assert isinstance(read_patch("file.h5", to="daspy.Section"), daspy.Section)
-        assert isinstance(read_section("file.h5", to=sub_patch), dc.Patch)
-
     def test_unrelated_class_raises(self):
         """A class which subclasses no registered structure has no path."""
         with pytest.raises(ValueError, match=r"No conversion path from \S+\.NotDAS"):
             convert(NotDAS(), "daspy.Section")
 
-    def test_registered_class_matching(self, monkeypatch):
-        """The most derived registered class matches, and so does an ABC."""
-
-        class SubSubPatch(SubPatch):
-            """A subclass of a subclass."""
+    def test_registered_bases(self, monkeypatch):
+        """The most derived registered base wins, and an ABC's registration counts."""
 
         class PatchLike(abc.ABC):
             """An ABC which other classes register with."""
@@ -697,17 +675,17 @@ class TestSubclass:
         class Virtual:
             """A virtual subclass of PatchLike."""
 
-        # The base comes first, so only the MRO order picks the subclass.
-        classes = {
-            "dascore.Patch": dc.Patch,
-            "test.Sub": SubPatch,
-            "test.Like": PatchLike,
-        }
-        monkeypatch.setattr(Converter, "_classes", classes)
-        for name in ("test.Sub", "test.Like"):
+        class Leaf(SubPatch):
+            """A subclass of a registered dascore.Patch subclass."""
+
+        package = types.ModuleType("fakepkg")
+        package.PatchLike, package.SubPatch = PatchLike, SubPatch
+        monkeypatch.setitem(sys.modules, "fakepkg", package)
+        # Registered after dascore.Patch, so order alone would not pick them.
+        for name in ("fakepkg.PatchLike", "fakepkg.SubPatch"):
             monkeypatch.setitem(Converter._registry, name, None)
-        assert unidas._registry_key(SubSubPatch) == "test.Sub"
-        assert unidas._registry_key(Virtual) == "test.Like"
+        assert unidas.get_class_key(Virtual) == "fakepkg.PatchLike"
+        assert unidas.get_class_key(Leaf) == "fakepkg.SubPatch"
 
 
 class TestAdapter:

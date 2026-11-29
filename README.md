@@ -181,7 +181,7 @@ Feel free to open a discussion if you need help.
 
 ## Compatibility notes
 
-Subclasses of a supported structure, such as a package's subclass of `dascore.Patch`, convert as that structure (except lightguide's `Blast`, which lightguide does not export at its top level). Converting from another library builds the structure itself, so `adapter` returns a plain `dascore.Patch` for a subclass input when its target is another library.
+A subclass of a supported structure, such as a subclass of `dascore.Patch`, converts as that structure; converting back gives the structure itself, not the subclass. Lightguide's `Blast` is the exception, since lightguide does not export it at its top level.
 
 DASPy sections and Lightguide blasts require `time` and `distance` coordinates, evenly sampled coordinates, and an absolute datetime time coordinate. Objects with relative, numeric, or uneven time/distance coordinates may still convert to other formats, but will raise a `ValueError` when converting to `daspy.Section` or `lightguide.Blast`.
 

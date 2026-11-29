@@ -100,11 +100,24 @@ def get_class_key(object_class) -> str:
     """
     Get a string which defines the class's identifier.
 
-    The general format is "{package_name}.{class_name}".
+    The general format is "{package_name}.{class_name}". A class with no
+    converter of its own takes the key of the most derived registered class
+    it subclasses (directly or through an ABC), so a dascore.Patch subclass
+    converts as dascore.Patch.
     """
     module_name = object_class.__module__.split(".")[0]
-    class_name = object_class.__name__
-    return f"{module_name}.{class_name}"
+    key = f"{module_name}.{object_class.__name__}"
+    if key in Converter._registry:
+        return key
+    bases = {}
+    for registered in Converter._registry:
+        package, _, class_name = registered.partition(".")
+        # Read what imported packages already hold, so nothing gets imported.
+        module_dict = getattr(sys.modules.get(package), "__dict__", {})
+        base = module_dict.get(class_name)
+        if isinstance(base, type) and issubclass(object_class, base):
+            bases[registered] = base
+    return max(bases, key=lambda x: len(bases[x].__mro__), default=key)
 
 
 def extract_attrs(obj, attrs_names):
@@ -520,8 +533,6 @@ class Converter:
     _registry: ClassVar[dict[str, Converter]] = {}
     _graph: ClassVar[dict[str, list[str]]] = defaultdict(list)
     _converters: ClassVar[dict[str, callable]] = {}
-    # The registered classes resolved so far, see _registry_key.
-    _classes: ClassVar[dict[str, type]] = {}
 
     def __init_subclass__(cls, **kwargs):
         """
@@ -917,34 +928,6 @@ class XArrayConverter(Converter):
         )
 
 
-def _registry_key(cls) -> str:
-    """
-    Get the registered key a class converts as.
-
-    This is the class's own key if it is registered, else the key of the most
-    derived registered class it subclasses (including through an ABC), else
-    its own key.
-    """
-    key = get_class_key(cls)
-    if key in Converter._registry:
-        return key
-    # Only resolve classes whose package is already imported; a subclass's
-    # base package always is, and optional dependencies stay unimported.
-    classes = Converter._classes
-    for name in [x for x in Converter._registry if x not in classes]:
-        package, _, class_name = name.partition(".")
-        registered = getattr(sys.modules.get(package), class_name, None)
-        if inspect.isclass(registered):
-            classes[name] = registered
-    matches = {c: k for k, c in classes.items() if issubclass(cls, c)}
-    # The first match in the MRO is the most derived.
-    for base in cls.__mro__:
-        if base in matches:
-            return matches[base]
-    # An ABC's registered virtual subclass, or no match.
-    return next(iter(matches.values()), key)
-
-
 def _convert_values(obj, keys, func):
     """
     Apply func to the values of a mapping stored under keys.
@@ -958,7 +941,7 @@ def _convert_values(obj, keys, func):
         if key not in out:
             continue
         value = out[key]
-        if _registry_key(type(value)) in Converter._registry:
+        if get_class_key(type(value)) in Converter._registry:
             out[key] = func(value)
     return out
 
@@ -1009,7 +992,7 @@ def adapter(to: str, arg: int | str = 0, keys: str | tuple[str, ...] | None = No
             where, slot = (kwargs, name) if name in kwargs else (args, pos)
             obj = where[slot]
             cls = obj if inspect.isclass(obj) else type(obj)
-            key = _registry_key(cls)
+            key = get_class_key(cls)
             conversion_class: Converter = Converter._registry[key]
             input_obj = convert(obj, to)
             where[slot] = input_obj
@@ -1020,7 +1003,7 @@ def adapter(to: str, arg: int | str = 0, keys: str | tuple[str, ...] | None = No
             cls_out = func_out if inspect.isclass(func_out) else type(func_out)
             # Sometimes a function can return a different type than its input
             # e.g., a dataframe. In this case just return output.
-            if _registry_key(cls_out) != to:
+            if get_class_key(cls_out) != to:
                 return func_out
             output_obj = convert(func_out, key)
             # Apply class specific logic to compensate for lossy conversion.
@@ -1044,7 +1027,7 @@ def _target_key(target) -> str:
     """Resolve a conversion target given as a key, a class, or an instance."""
     if isinstance(target, str):
         return target
-    return _registry_key(target if inspect.isclass(target) else type(target))
+    return get_class_key(target if inspect.isclass(target) else type(target))
 
 
 def output_adapter(
@@ -1120,7 +1103,7 @@ def output_adapter(
                 return _convert_values(func_out, keys, lambda x: convert(x, to))
             cls_out = func_out if inspect.isclass(func_out) else type(func_out)
             # Leave outputs of other types (e.g. a dataframe) alone.
-            if _registry_key(cls_out) != returns:
+            if get_class_key(cls_out) != returns:
                 return func_out
             return convert(func_out, to)
 
@@ -1171,7 +1154,7 @@ def convert(obj, to: str, keys: str | tuple[str, ...] | None = None):
     if keys is not None and isinstance(obj, Mapping):
         return _convert_values(obj, keys, lambda x: convert(x, to))
     obj_class = obj if inspect.isclass(obj) else type(obj)
-    key = _registry_key(obj_class)
+    key = get_class_key(obj_class)
     # No conversion needed, simply return object.
     if key == to:
         return obj
