@@ -7,6 +7,7 @@ from __future__ import annotations
 import datetime
 import importlib
 import inspect
+import sys
 import zoneinfo
 from collections import defaultdict, deque
 from collections.abc import Mapping, Sequence
@@ -22,7 +23,7 @@ __all__ = ("adapter", "convert", "output_adapter")
 
 # Keep the version hardcoded so vendored copies report their own version
 # without requiring installed package metadata.
-__version__ = "0.1.7"
+__version__ = "0.1.8"
 
 # Define the urls to each project to provide helpful error messages.
 PROJECT_URLS = {
@@ -99,11 +100,24 @@ def get_class_key(object_class) -> str:
     """
     Get a string which defines the class's identifier.
 
-    The general format is "{package_name}.{class_name}".
+    The general format is "{package_name}.{class_name}". A class with no
+    converter of its own takes the key of the most derived registered class
+    it subclasses (directly or through an ABC), so a dascore.Patch subclass
+    converts as dascore.Patch.
     """
     module_name = object_class.__module__.split(".")[0]
-    class_name = object_class.__name__
-    return f"{module_name}.{class_name}"
+    key = f"{module_name}.{object_class.__name__}"
+    if key in Converter._registry:
+        return key
+    bases = {}
+    for registered in Converter._registry:
+        package, _, class_name = registered.partition(".")
+        # Read what imported packages already hold, so nothing gets imported.
+        module_dict = getattr(sys.modules.get(package), "__dict__", {})
+        base = module_dict.get(class_name)
+        if isinstance(base, type) and issubclass(object_class, base):
+            bases[registered] = base
+    return max(bases, key=lambda x: len(bases[x].__mro__), default=key)
 
 
 def extract_attrs(obj, attrs_names):
